@@ -1,4 +1,4 @@
-# kilifi_smp_summary-bot
+
 # WhatsApp Export Summarizer for Telegram
 
 Send a WhatsApp group chat `.txt` export to your Telegram bot; it replies with key topics, decisions, open questions, and action items.
