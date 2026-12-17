@@ -1,4 +1,8 @@
-
+import json
+from collections import Counter
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
 import os
 import logging
 from openai import OpenAI
@@ -213,6 +217,39 @@ async def receive_file(
             if line.strip()
         ])
 
+        # Extract smart meter inspection data using AI
+
+        await update.message.reply_text(
+            "WhatsApp file received. AI is analysing the inspection messages..."
+        )
+
+        try:
+
+            extracted_data = extract_meter_data(chat_text)
+
+            await update.message.reply_text(
+                "AI EXTRACTION COMPLETED!\nGenerating Excel report..."
+            )
+
+            excel_path = create_excel_report(
+                extracted_data,
+                f"Meter_Report_{document.file_unique_id}.xlsx"
+            )
+
+            await update.message.reply_document(
+                document=excel_path,
+                caption="Your Smart Meter Inspection Excel Report is ready."
+            )
+
+        except Exception as exc:
+
+            logger.exception("AI extraction failed")
+
+            await update.message.reply_text(
+                f"AI extraction failed: {type(exc).__name__}\n"
+                f"{str(exc)[:1000]}"
+            )
+
         # Confirm successful reading
 
         await update.message.reply_text(
@@ -320,9 +357,180 @@ def test_extraction():
     print(result)
 
 
-if __name__ == "__main__":
-    test_extraction()
-    
+def create_excel_report(extracted_data, filename):
+
+    data = json.loads(extracted_data)
+    records = data["records"]
+
+    # Group records by meter number
+    meters = {}
+
+    for record in records:
+
+        meter = record["meter_number"].strip()
+
+        if not meter:
+            continue
+
+        if meter not in meters:
+            meters[meter] = {
+                "meter_number": meter,
+                "readings": set(),
+                "anomalies": set(),
+                "dates": set(),
+                "times": set(),
+                "reporters": set(),
+                "locations": set(),
+                "remarks": set(),
+                "report_count": 0
+            }
+
+        item = meters[meter]
+
+        item["report_count"] += 1
+
+        for field in [
+            "reading", "anomaly", "date", "time",
+            "reported_by", "location", "remarks"
+        ]:
+            value = record.get(field, "").strip()
+
+            if value:
+                key: str = {
+                    "reported_by": "reporters",
+                    "location": "locations",
+                    "anomaly": "anomalies",
+                    "reading": "readings",
+                    "date": "dates",
+                    "time": "times",
+                    "remarks": "remarks"
+                }[field]
+
+                item[key].add(value)
+
+    # Create workbook
+    wb = Workbook()
+
+    ws = wb.active
+    ws.title = "Meter Records"
+
+    headers = [
+        "Meter Number",
+        "Reading",
+        "Anomaly",
+        "Timestamp",
+        "Date",
+        "Reported By",
+        "Location",
+        "Remarks",
+        "Report Count",
+        "Review Required"
+    ]
+
+    ws.append(headers)
+
+    anomaly_counts = Counter()
+    officer_counts = Counter()
+
+    for meter, item in meters.items():
+
+        anomalies = sorted(item["anomalies"])
+
+        for anomaly in anomalies:
+            anomaly_counts[anomaly] += 1
+
+        for officer in item["reporters"]:
+            officer_counts[officer] += 1
+
+        timestamp = " | ".join(
+            f"{date} {time}"
+            for date in sorted(item["dates"])
+            for time in sorted(item["times"])
+        )
+
+        review = (
+            "YES - Multiple reports"
+            if item["report_count"] > 1
+            else "NO"
+        )
+
+        ws.append([
+            meter,
+            " | ".join(sorted(item["readings"])),
+            " | ".join(anomalies),
+            timestamp,
+            " | ".join(sorted(item["dates"])),
+            " | ".join(sorted(item["reporters"])),
+            " | ".join(sorted(item["locations"])),
+            " | ".join(sorted(item["remarks"])),
+            item["report_count"],
+            review
+        ])
+
+    # Inspection Summary sheet
+    summary = wb.create_sheet("Inspection Summary")
+
+    summary.append(["INSPECTION SUMMARY", "VALUE"])
+    summary.append(["Total WhatsApp inspection records", len(records)])
+    summary.append(["Unique meters inspected", len(meters)])
+    summary.append([
+        "Meters reported multiple times",
+        sum(1 for item in meters.values()
+            if item["report_count"] > 1)
+    ])
+
+    summary.append([])
+    summary.append(["ANOMALY", "UNIQUE METERS"])
+
+    for anomaly, count in anomaly_counts.most_common():
+        summary.append([anomaly, count])
+
+    # Officer Summary sheet
+    officer_sheet = wb.create_sheet("Officer Summary")
+
+    officer_sheet.append(["REPORTING OFFICER", "UNIQUE METERS REPORTED"])
+
+    for officer, count in officer_counts.most_common():
+        officer_sheet.append([officer, count])
+
+    # Format all worksheets
+    for sheet in wb.worksheets:
+
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill(
+                start_color="1F4E78",
+                end_color="1F4E78",
+                fill_type="solid"
+            )
+            cell.alignment = Alignment(horizontal="center")
+
+        for column in sheet.columns:
+
+            max_length = max(
+                len(str(cell.value or ""))
+                for cell in column
+            )
+
+            column_letter = get_column_letter(column[0].column)
+
+            sheet.column_dimensions[column_letter].width = min(
+                max(max_length + 3, 15),
+                45
+            )
+
+    # Save workbook
+    reports_dir = Path(__file__).resolve().parent / "reports"
+    reports_dir.mkdir(exist_ok=True)
+
+    output_path = reports_dir / filename
+
+    wb.save(output_path)
+
+    return output_path 
 if __name__ == "__main__":
 
     main()
