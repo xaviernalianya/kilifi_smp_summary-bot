@@ -3,6 +3,8 @@ from collections import Counter
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
+from openpyxl.chart import BarChart, PieChart, Reference
+from openpyxl.styles import Border, Side
 import os
 import logging
 from openai import OpenAI
@@ -492,6 +494,156 @@ def create_excel_report(extracted_data, filename):
 
     for officer, count in officer_counts.most_common():
         officer_sheet.append([officer, count])
+    # =================================
+    # DASHBOARD
+    # =================================
+
+    dashboard = wb.create_sheet("Dashboard", 0)
+
+    # Dashboard title
+    dashboard.merge_cells("A1:H1")
+    dashboard["A1"] = "KILIFI SMART METER INSPECTION DASHBOARD"
+    dashboard["A1"].font = Font(
+        size=18,
+        bold=True,
+        color="FFFFFF"
+    )
+    dashboard["A1"].fill = PatternFill(
+        start_color="1F4E78",
+        end_color="1F4E78",
+        fill_type="solid"
+    )
+    dashboard["A1"].alignment = Alignment(
+        horizontal="center",
+        vertical="center"
+    )
+
+    dashboard.row_dimensions[1].height = 35
+
+    # KPI cards
+    kpis = [
+        ("A3", "TOTAL REPORTS", "B3", "='Inspection Summary'!B2"),
+        ("C3", "UNIQUE METERS", "D3", "='Inspection Summary'!B3"),
+        ("E3", "REPEATED METERS", "F3", "='Inspection Summary'!B4"),
+    ]
+
+    for label_cell, label, value_cell, formula in kpis:
+
+        dashboard[label_cell] = label
+        dashboard[value_cell] = formula
+
+        dashboard[label_cell].font = Font(
+            bold=True,
+            color="FFFFFF"
+        )
+
+        dashboard[label_cell].fill = PatternFill(
+            start_color="4472C4",
+            end_color="4472C4",
+            fill_type="solid"
+        )
+
+        dashboard[value_cell].font = Font(
+            size=16,
+            bold=True,
+            color="1F1F1F"
+        )
+
+        dashboard[value_cell].fill = PatternFill(
+            start_color="D9EAF7",
+            end_color="D9EAF7",
+            fill_type="solid"
+        )
+
+        dashboard[label_cell].alignment = Alignment(
+            horizontal="center"
+        )
+
+        dashboard[value_cell].alignment = Alignment(
+            horizontal="center"
+        )
+
+    # Anomaly chart
+    anomaly_chart = BarChart()
+
+    anomaly_chart.title = "Meter Anomalies"
+    anomaly_chart.x_axis.title = "Anomaly"
+    anomaly_chart.y_axis.title = "Number of Meters"
+
+    anomaly_data = Reference(
+        summary,
+        min_col=2,
+        min_row=6,
+        max_row=summary.max_row
+    )
+
+    anomaly_categories = Reference(
+        summary,
+        min_col=1,
+        min_row=7,
+        max_row=summary.max_row
+    )
+
+    if summary.max_row >= 7:
+
+        anomaly_chart.add_data(
+            anomaly_data,
+            titles_from_data=True
+        )
+
+        anomaly_chart.set_categories(anomaly_categories)
+
+        anomaly_chart.height = 8
+        anomaly_chart.width = 15
+
+        dashboard.add_chart(
+            anomaly_chart,
+            "A6"
+        )
+
+    # Officer performance chart
+    officer_chart = BarChart()
+
+    officer_chart.title = "Reports by Officer"
+    officer_chart.x_axis.title = "Reporting Officer"
+    officer_chart.y_axis.title = "Unique Meters"
+
+    if officer_sheet.max_row >= 2:
+
+        officer_data = Reference(
+            officer_sheet,
+            min_col=2,
+            min_row=1,
+            max_row=officer_sheet.max_row
+        )
+
+        officer_categories = Reference(
+            officer_sheet,
+            min_col=1,
+            min_row=2,
+            max_row=officer_sheet.max_row
+        )
+
+        officer_chart.add_data(
+            officer_data,
+            titles_from_data=True
+        )
+
+        officer_chart.set_categories(officer_categories)
+
+        officer_chart.height = 8
+        officer_chart.width = 15
+
+        dashboard.add_chart(
+            officer_chart,
+            "I6"
+        )
+
+    # Dashboard column widths
+    for column in ["A", "B", "C", "D", "E", "F", "G", "H", "I"]:
+        dashboard.column_dimensions[column].width = 18
+
+    dashboard.freeze_panes = "A3"
 
     # Format all worksheets
     for sheet in wb.worksheets:
